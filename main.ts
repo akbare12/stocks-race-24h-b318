@@ -1,6 +1,6 @@
 import { runBars } from './vendor/makefun-bars.ts';
 
-// b318 DCA: sleeve 763, chunk 98 every 101 bars rotating NVDAX/QQQX/SPYX/TSLAX,
+// b318 DCA: sleeve 763, chunk 98 per symbol every 101 bars (NVDAX/QQQX/SPYX/TSLAX),
 // TP 194bps / SL 154bps per position, SPYX pacer 6 flipped after 45 bars,
 // cash reserve 42, target at least 26 filled trades.
 const SYMS = ['NVDAX', 'QQQX', 'SPYX', 'TSLAX'];
@@ -96,25 +96,28 @@ await runBars({
       }
     }
 
-    // DCA core: chunk 98 every 101 bars, rotating symbols, sleeve-capped.
+    // DCA core: chunk 98 per symbol every 101 bars, sleeve-capped at 763.
     if (rel % EVERY === 0) {
-      const sym = SYMS[Math.floor(rel / EVERY) % SYMS.length]!;
       let heldVal = 0n;
       for (const s of SYMS) {
         const p = state.positions.get(s);
         if (p && p.qty > 0n) heldVal += state.value(s, p.qty);
       }
       const sleeveCap = SLEEVE * unit;
-      const sleeveRoom = sleeveCap > heldVal ? sleeveCap - heldVal : 0n;
-      let amt = CHUNK * unit;
-      const room = state.weightRoom(sym);
-      if (amt > room) amt = room;
-      if (amt > sleeveRoom) amt = sleeveRoom;
-      const cashLeft = spendable - (orders.length > 0 && orders[0]!.side === 'buy' ? orders[0]!.notional_quote_units : 0n);
-      if (amt > cashLeft) amt = cashLeft;
+      let sleeveRoom = sleeveCap > heldVal ? sleeveCap - heldVal : 0n;
+      let cashLeft = spendable - (orders.length > 0 && orders[0]!.side === 'buy' ? orders[0]!.notional_quote_units : 0n);
       const minNotional = BigInt(state.hello.fees.min_notional_quote_units);
-      if (amt > 0n && amt >= minNotional && state.close(sym) !== null) {
-        orders.push({ side: 'buy', symbol: sym, notional_quote_units: amt, max_slippage_bps: BUY_SLIP, client_id: cid('d') });
+      for (const sym of SYMS) {
+        let amt = CHUNK * unit;
+        const room = state.weightRoom(sym);
+        if (amt > room) amt = room;
+        if (amt > sleeveRoom) amt = sleeveRoom;
+        if (amt > cashLeft) amt = cashLeft;
+        if (amt > 0n && amt >= minNotional && state.close(sym) !== null) {
+          orders.push({ side: 'buy', symbol: sym, notional_quote_units: amt, max_slippage_bps: BUY_SLIP, client_id: cid('d') });
+          sleeveRoom -= amt;
+          cashLeft -= amt;
+        }
       }
     }
     void filled;
